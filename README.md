@@ -1,5 +1,7 @@
 <h1><img width="64px" src="ai_diffusion/icons/logo-128.png"> Generative AI <i>for Krita</i></h1>
 
+> **Dream Comfy Krita** is Loomer Games' fork of [Acly/krita-ai-diffusion](https://github.com/Acly/krita-ai-diffusion), maintained by solo developer Joi Loomer. It is the copy that [DreamSystem](https://loomergames.com/dreamsystem) tracks in its My Projects module, which checks the plugin's status and deploys it into Krita in one click to run against a local ComfyUI install. All credit for the plugin itself goes to the upstream project and its authors. Licensed under GPL-3.0, same as upstream.
+
 ✨[Features](#features) | ⭳ [Download](https://github.com/Acly/krita-ai-diffusion/releases/latest) | 🛠️[Installation](https://docs.interstice.cloud/installation) | 🎞️ [Video](https://youtu.be/Ly6USRwTHe0) | 🖼️[Gallery](#gallery) | 📖[User Guide](https://docs.interstice.cloud) | 💬[Discussion](https://github.com/Acly/krita-ai-diffusion/discussions) | 🗣️[Discord](https://discord.gg/pWyzHfHHhU)
 
 This is a plugin to use generative AI in image painting and editing workflows
