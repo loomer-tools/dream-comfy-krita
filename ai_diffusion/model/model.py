@@ -1362,7 +1362,10 @@ class LiveWorkspace(QObject, ObservableProperties):
         region_behavior = settings.apply_region_behavior_live
         if layer_only:
             behavior = ApplyBehavior.layer
-            region_behavior = ApplyRegionBehavior.layer_group
+            # Apply as layer wants a new layer, so in-place region replacement becomes a group.
+            # Any other configured live region behavior (e.g. none) is respected.
+            if region_behavior is ApplyRegionBehavior.replace:
+                region_behavior = ApplyRegionBehavior.layer_group
         self.model.apply_result(self.result, params, behavior, region_behavior)
 
         if settings.new_seed_after_apply:

@@ -934,3 +934,47 @@ async def test_apply_region_group(workflows_dir: Path):
         assert isinstance(r2_right, tuple) and r2_right[3] == 0, (
             "result2: right side must be transparent"
         )
+
+
+@pytest.mark.parametrize(
+    "configured,expected",
+    [
+        (ApplyRegionBehavior.none, ApplyRegionBehavior.none),
+        (ApplyRegionBehavior.replace, ApplyRegionBehavior.layer_group),
+        (ApplyRegionBehavior.layer_group, ApplyRegionBehavior.layer_group),
+        (ApplyRegionBehavior.transparency_mask, ApplyRegionBehavior.transparency_mask),
+        (ApplyRegionBehavior.no_hide, ApplyRegionBehavior.no_hide),
+    ],
+)
+@qtapp
+async def test_live_apply_as_layer_respects_region_behavior(
+    workflows_dir: Path, configured, expected
+):
+    """Live 'Apply as layer' must honor apply_region_behavior_live instead of forcing layer groups."""
+    from ai_diffusion.settings import settings
+
+    krita_doc = Krita.instance().openDocument("test")
+    async with _model_env(krita_doc, workflows_dir) as (model, _client):
+        await asyncio.sleep(0)
+        previous = settings.apply_region_behavior_live
+        settings.apply_region_behavior_live = configured
+        layer = model.layers.active
+        assert layer is not None
+        region = model.regions.emplace()
+        region.link(layer)
+
+        result = Image.create(_DOC_EXTENT, fill=_RED)
+        params = JobParams(bounds=_DOC_BOUNDS, name="live", seed=7)
+        params.regions = [JobRegion(layer_id=layer.id_string, prompt="region", bounds=_DOC_BOUNDS)]
+        model.live.set_result(result, params)
+
+        calls = []
+        model.apply_result = lambda *args, **kwargs: calls.append(args)
+        try:
+            model.live.apply_result(layer_only=True)
+        finally:
+            settings.apply_region_behavior_live = previous
+
+        assert len(calls) == 1
+        assert calls[0][2] is ApplyBehavior.layer
+        assert calls[0][3] is expected
