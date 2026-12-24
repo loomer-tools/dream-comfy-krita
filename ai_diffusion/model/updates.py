@@ -9,7 +9,7 @@ from typing import NamedTuple
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from .. import __version__, eventloop
-from ..backend.network import RequestManager
+from ..backend.network import NetworkError, RequestManager
 from ..platform_tools import ZipFile
 from ..util import client_logger as log
 from .properties import ObservableProperties, Property
@@ -33,8 +33,53 @@ class UpdatePackage(NamedTuple):
     sha256: str
 
 
+# Dream fork: updates come from this repository's GitHub Releases, never from the
+# upstream Acly/krita-ai-diffusion distribution (api.interstice.cloud), so an
+# automatic update can not overwrite the fork with an upstream build.
+update_repository = "loomer-tools/dream-comfy-krita"
+
+
+def _parse_version(version: str) -> tuple[int, ...] | None:
+    core = version.strip().lstrip("vV").split("-")[0].split("+")[0]
+    try:
+        return tuple(int(part) for part in core.split("."))
+    except ValueError:
+        return None
+
+
+def _is_newer(candidate: str, current: str) -> bool:
+    a, b = _parse_version(candidate), _parse_version(current)
+    if a is None or b is None:
+        return candidate.strip().lstrip("vV") != current.strip().lstrip("vV")
+    size = max(len(a), len(b))
+    return a + (0,) * (size - len(a)) > b + (0,) * (size - len(b))
+
+
+def _package_from_release(release: dict) -> UpdatePackage | None:
+    """Pick the plugin zip from a GitHub release, or None if it is not installable."""
+    if release.get("draft") or release.get("prerelease"):
+        return None
+    version = str(release.get("tag_name") or "").strip().lstrip("vV")
+    if not version:
+        return None
+    assets = [a for a in release.get("assets") or [] if str(a.get("name", "")).endswith(".zip")]
+    preferred = [a for a in assets if str(a.get("name", "")).startswith("krita_ai_diffusion")]
+    asset = next(iter(preferred or assets), None)
+    if asset is None:
+        return None
+    digest = str(asset.get("digest") or "")
+    sha256 = digest.split(":", 1)[1] if digest.startswith("sha256:") else ""
+    url = str(asset.get("browser_download_url") or "")
+    if not url or not sha256:
+        return None
+    return UpdatePackage(version=version, url=url, sha256=sha256)
+
+
 class AutoUpdate(QObject, ObservableProperties):
-    default_api_url = os.getenv("INTERSTICE_URL", "https://api.interstice.cloud")
+    default_api_url = os.getenv(
+        "DREAM_COMFY_KRITA_UPDATE_URL",
+        f"https://api.github.com/repos/{update_repository}/releases",
+    )
 
     state = Property(UpdateState.unknown)
     latest_version = Property("")
@@ -65,34 +110,56 @@ class AutoUpdate(QObject, ObservableProperties):
             )
         )
 
+    def _mark_latest(self, reason: str):
+        log.info(reason)
+        self.latest_version = self.current_version
+        self.error = ""
+        self._package = None
+        self.state = UpdateState.latest
+
+    async def _fetch_releases(self) -> list:
+        url = self.api_url
+        if "?" not in url:
+            url = f"{url}?per_page=20"
+        try:
+            result = await self._net.get(url, timeout=10)
+        except NetworkError as e:
+            if e.status == 404:
+                return []  # repository has no releases (or is unreachable as such)
+            raise
+        if isinstance(result, dict):
+            return [result]  # e.g. a /releases/latest response
+        if isinstance(result, list):
+            return result
+        return []
+
     async def _check(self):
         if self.state is UpdateState.restart_required:
             return
 
         self.state = UpdateState.checking
         log.info(f"Checking for latest plugin version at {self.api_url}")
-        result = await self._net.get(
-            f"{self.api_url}/plugin/latest?version={self.current_version}", timeout=10
-        )
-        self.latest_version = result.get("version")
-        if not self.latest_version:
-            log.error(f"Invalid plugin update information: {result}")
-            self.state = UpdateState.failed_check
-            self.error = "Failed to retrieve plugin update information"
-        elif self.latest_version == self.current_version:
+        releases = await self._fetch_releases()
+        packages = [
+            p for p in (_package_from_release(r) for r in releases if isinstance(r, dict)) if p
+        ]
+        if not packages:
+            self._mark_latest(f"No published plugin release found in {update_repository}")
+            return
+
+        newest = packages[0]
+        for package in packages[1:]:
+            if _is_newer(package.version, newest.version):
+                newest = package
+        self.latest_version = newest.version
+
+        if not _is_newer(newest.version, self.current_version):
             log.info("Plugin is up to date!")
+            self._package = None
             self.state = UpdateState.latest
-        elif "url" not in result or "sha256" not in result:
-            log.error(f"Invalid plugin update information: {result}")
-            self.state = UpdateState.failed_check
-            self.error = "Plugin update package is incomplete"
         else:
             log.info(f"New plugin version available: {self.latest_version}")
-            self._package = UpdatePackage(
-                version=self.latest_version,
-                url=result["url"],
-                sha256=result["sha256"],
-            )
+            self._package = newest
             self.state = UpdateState.available
 
     def run(self):
